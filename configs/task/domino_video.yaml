@@ -1,0 +1,96 @@
+# @package _global_
+defaults:
+- /data@data: domino_distill
+- _self_
+output_dir: ./runs/video
+batch_size: 2
+num_workers: 0
+prefetch_factor: null
+persistent_workers: false
+pin_memory: true
+lr_scheduler_type: constant
+learning_rate: 5.0e-07
+num_epochs: 1
+max_steps: 5000
+warmup_steps: 0
+log_every: 10
+save_every: 1000
+eval_every: 0
+eval_num_inference_steps: 1
+gradient_accumulation_steps: 1
+mixed_precision: bf16
+seed: 42
+model_init_seed: null
+max_grad_norm: 10.0
+weight_decay: 0.01
+resume: null
+wandb:
+  enabled: false
+  name: video
+trainer: video_dmd_stage2
+model:
+  _target_: trajwam.runtime.create_video_dmd_stage2
+  model_id: Wan-AI/Wan2.2-TI2V-5B
+  tokenizer_model_id: Wan-AI/Wan2.1-T2V-1.3B
+  tokenizer_max_len: 128
+  load_text_encoder: false
+  redirect_common_files: true
+  teacher_checkpoint: ./checkpoints/fastwam_release/robotwin_uncond_3cam_384_joint.pt
+  init_checkpoint: null
+  require_teacher_checkpoint: true
+  require_init_checkpoint: false
+  student_steps: 1
+  teacher_eval_steps: 10
+  min_score_timestep: 20.0
+  max_score_timestep: 980.0
+  video_scheduler:
+    train_shift: 5.0
+    infer_shift: 5.0
+    num_train_timesteps: 1000
+  video_dit_config:
+    has_image_input: false
+    patch_size:
+    - 1
+    - 2
+    - 2
+    in_dim: 48
+    hidden_dim: 3072
+    ffn_dim: 14336
+    freq_dim: 256
+    text_dim: 4096
+    out_dim: 48
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    eps: 1.0e-06
+    seperated_timestep: true
+    require_clip_embedding: false
+    require_vae_embedding: false
+    fuse_vae_embedding_in_latents: true
+    use_gradient_checkpointing: true
+    video_attention_mask_mode: first_frame_causal
+    action_conditioned: false
+    action_dim: 14
+    action_group_causal_mask_mode: group_diagonal
+  init_load_critic: false
+  action_probe: null
+video_distill:
+  generator_lr: 5.0e-07
+  critic_lr: 1.0e-07
+  beta1: 0.0
+  beta2: 0.999
+  dfake_gen_update_ratio: 5
+  save_training_state: false
+  stage2_update_mode: flashmotion
+  ema_decay: 0.99
+  ema_start_step: 200
+  save_ema_as_generator: true
+data:
+  train:
+    trajectory_mask_root: null
+    trajectory_control_gate_mode: none
+    interaction_phase_gates_path: null
+  val:
+    trajectory_mask_root: null
+    trajectory_control_gate_mode: none
+    interaction_phase_gates_path: null

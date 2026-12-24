@@ -1,0 +1,128 @@
+# @package _global_
+defaults:
+- /data@data: domino_distill
+- _self_
+output_dir: ./runs/action
+batch_size: 1
+num_workers: 0
+prefetch_factor: null
+persistent_workers: false
+pin_memory: true
+lr_scheduler_type: constant
+learning_rate: 1.0e-06
+num_epochs: 1
+max_steps: 2000
+warmup_steps: 0
+log_every: 10
+save_every: 400
+eval_every: 0
+eval_num_inference_steps: 1
+gradient_accumulation_steps: 1
+mixed_precision: bf16
+seed: 42
+model_init_seed: null
+max_grad_norm: 1.0
+weight_decay: 0.0
+resume: null
+wandb:
+  enabled: false
+  name: action
+model:
+  _target_: trajwam.runtime.create_fastwam
+  model_id: Wan-AI/Wan2.2-TI2V-5B
+  tokenizer_model_id: Wan-AI/Wan2.1-T2V-1.3B
+  tokenizer_max_len: 128
+  load_text_encoder: false
+  proprio_dim: 14
+  redirect_common_files: true
+  mot_checkpoint_mixed_attn: false
+  action_dit_pretrained_path: null
+  skip_dit_load_from_pretrain: false
+  trajectory_control_scale: 1.0
+  train_action_dit_with_trajectory_control: false
+  action_video_attention_mode: all_video
+  action_lora_config: null
+  video_lora_config: null
+  video_dit_config:
+    has_image_input: false
+    patch_size:
+    - 1
+    - 2
+    - 2
+    in_dim: 48
+    hidden_dim: 3072
+    ffn_dim: 14336
+    freq_dim: 256
+    text_dim: 4096
+    out_dim: 48
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    eps: 1.0e-06
+    seperated_timestep: true
+    require_clip_embedding: false
+    require_vae_embedding: false
+    fuse_vae_embedding_in_latents: true
+    use_gradient_checkpointing: false
+    video_attention_mask_mode: first_frame_causal
+    action_conditioned: false
+    action_dim: 14
+    action_group_causal_mask_mode: group_diagonal
+  action_dit_config:
+    action_dim: 14
+    hidden_dim: 1024
+    ffn_dim: 4096
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    text_dim: 4096
+    freq_dim: 256
+    eps: 1.0e-06
+    use_gradient_checkpointing: false
+  trajectory_control_config:
+    conditioning_mode: trajectory_only
+    video_attention_mask_mode: first_frame_causal
+    control_dim: 512
+    ffn_dim: 1536
+    num_heads: 4
+    attn_head_dim: 128
+    use_gradient_checkpointing: false
+  video_scheduler:
+    train_shift: 5.0
+    infer_shift: 5.0
+    num_train_timesteps: 1000
+  action_scheduler:
+    train_shift: 5.0
+    infer_shift: 5.0
+    num_train_timesteps: 1000
+  loss:
+    lambda_video: 1.0
+    lambda_action: 1.0
+scheduler_total_steps: 2000
+save_training_state: false
+ode_distill:
+  enabled: true
+  action_only: true
+  mode: joint_endpoint
+  base_checkpoint: ./checkpoints/fastwam_release/robotwin_uncond_3cam_384_joint.pt
+  teacher_checkpoint: ${oc.env:TRAJWAM_TEACHER,./runs/teacher/checkpoints/weights/step_004906.pt}
+  student_init_checkpoint: ${ode_distill.teacher_checkpoint}
+  weight_resume_global_step: null
+  student_video_checkpoint: ${oc.env:TRAJWAM_VIDEO,./runs/video/checkpoints/weights/step_005000.pt}
+  trajectory_checkpoint: ${oc.env:TRAJWAM_ADAPTER,./runs/adapter/checkpoints/weights/step_001000.pt}
+  teacher_video_checkpoint: null
+  target_checkpoint: null
+  teacher_steps: 10
+  student_steps: 1
+  video_steps: 1
+  action_distill_weight: 1.0
+  gt_action_weight: 0.0
+  video_distill_weight: 0.0
+  sigma_shift: 5.0
+  video_distill_shift: 5.0
+  action_distill_shift: 5.0
+  loss_type: l2
+  huber_c: 0.001
+  sigma_data: 0.5
+  teacher_trajectory_checkpoint: ${ode_distill.teacher_checkpoint}
+  student_trajectory_checkpoint: ${ode_distill.trajectory_checkpoint}

@@ -1,0 +1,383 @@
+# @package _global_
+output_dir: ./runs/teacher
+batch_size: 16
+num_workers: 4
+prefetch_factor: null
+persistent_workers: false
+pin_memory: true
+lr_scheduler_type: cosine
+learning_rate: 5.0e-05
+num_epochs: 100
+max_steps: 4906
+warmup_steps: 250
+log_every: 10
+save_every: 500
+eval_every: 0
+eval_num_inference_steps: 10
+gradient_accumulation_steps: 4
+mixed_precision: bf16
+seed: 42
+model_init_seed: 42
+max_grad_norm: 1.0
+weight_decay: 0.01
+resume: ./checkpoints/fastwam_release/robotwin_uncond_3cam_384_joint.pt
+wandb:
+  enabled: false
+  workspace: null
+  project: trajwam
+  name: domino_trajwam
+  group: null
+  mode: offline
+data:
+  train:
+    _target_: trajwam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
+    dataset_dirs:
+    - ./datasets/domino/
+    shape_meta:
+      images:
+      - key: cam_high
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      - key: cam_left_wrist
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      - key: cam_right_wrist
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      action:
+      - key: default
+        raw_shape: 14
+        shape: 14
+      state:
+      - key: default
+        raw_shape: 14
+        shape: 14
+    num_frames: 33
+    global_sample_stride: 1
+    action_video_freq_ratio: 4
+    video_size:
+    - 384
+    - 320
+    camera_key: null
+    val_set_proportion: 0.01
+    is_training_set: true
+    pretrained_norm_stats: ./checkpoints/fastwam_release/robotwin_uncond_3cam_384_dataset_stats.json
+    skip_padding_as_possible: false
+    concat_multi_camera: robotwin
+    trajectory_mask_root: ./datasets/domino/mask
+    trajectory_mask_video_key: observation.images.cam_high
+    trajectory_mask_threshold: 0.5
+    trajectory_mask_conditioning: real
+    trajectory_control_gate_mode: handoff_window
+    interaction_phase_gates_path: ./datasets/domino/interaction_phase_review/interaction_phase_gates.jsonl
+    processor:
+      _target_: trajwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+      shape_meta:
+        images:
+        - key: cam_high
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        - key: cam_left_wrist
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        - key: cam_right_wrist
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        action:
+        - key: default
+          raw_shape: 14
+          shape: 14
+        state:
+        - key: default
+          raw_shape: 14
+          shape: 14
+      num_obs_steps: 33
+      num_output_cameras: 3
+      action_output_dim: 14
+      proprio_output_dim: 14
+      action_state_transforms: null
+      use_stepwise_action_norm: false
+      norm_default_mode: z-score
+      norm_exception_mode: null
+      action_state_merger:
+        _target_: trajwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+      train_transforms:
+      - _target_: trajwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size:
+        - 240
+        - 320
+      val_transforms:
+      - _target_: trajwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size:
+        - 240
+        - 320
+    text_embedding_cache_dir: ./datasets/domino/text_embeds_cache
+    context_len: 128
+    episode_split_manifest: ./datasets/domino/meta/joint_train_val_split_seed42_5per_task.json
+  val:
+    _target_: trajwam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
+    dataset_dirs:
+    - ./datasets/domino
+    shape_meta:
+      images:
+      - key: cam_high
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      - key: cam_left_wrist
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      - key: cam_right_wrist
+        raw_shape:
+        - 3
+        - 240
+        - 320
+        shape:
+        - 3
+        - 240
+        - 320
+      action:
+      - key: default
+        raw_shape: 14
+        shape: 14
+      state:
+      - key: default
+        raw_shape: 14
+        shape: 14
+    num_frames: 33
+    global_sample_stride: 1
+    action_video_freq_ratio: 4
+    video_size:
+    - 384
+    - 320
+    camera_key: null
+    val_set_proportion: 0.01
+    is_training_set: false
+    pretrained_norm_stats: ./checkpoints/fastwam_release/robotwin_uncond_3cam_384_dataset_stats.json
+    skip_padding_as_possible: false
+    concat_multi_camera: robotwin
+    trajectory_mask_root: ./datasets/domino/mask
+    trajectory_mask_video_key: observation.images.cam_high
+    trajectory_mask_threshold: 0.5
+    trajectory_mask_conditioning: real
+    trajectory_control_gate_mode: handoff_window
+    interaction_phase_gates_path: ./datasets/domino/interaction_phase_review/interaction_phase_gates.jsonl
+    processor:
+      _target_: trajwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+      shape_meta:
+        images:
+        - key: cam_high
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        - key: cam_left_wrist
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        - key: cam_right_wrist
+          raw_shape:
+          - 3
+          - 240
+          - 320
+          shape:
+          - 3
+          - 240
+          - 320
+        action:
+        - key: default
+          raw_shape: 14
+          shape: 14
+        state:
+        - key: default
+          raw_shape: 14
+          shape: 14
+      num_obs_steps: 33
+      num_output_cameras: 3
+      action_output_dim: 14
+      proprio_output_dim: 14
+      action_state_transforms: null
+      use_stepwise_action_norm: false
+      norm_default_mode: z-score
+      norm_exception_mode: null
+      action_state_merger:
+        _target_: trajwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+      train_transforms:
+      - _target_: trajwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size:
+        - 240
+        - 320
+      val_transforms:
+      - _target_: trajwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: torchvision.transforms.Resize
+        size:
+        - 240
+        - 320
+    text_embedding_cache_dir: ./datasets/domino/text_embeds_cache
+    context_len: 128
+    episode_split_manifest: ./datasets/domino/meta/joint_train_val_split_seed42_5per_task.json
+model:
+  _target_: trajwam.runtime.create_fastwam
+  model_id: Wan-AI/Wan2.2-TI2V-5B
+  tokenizer_model_id: Wan-AI/Wan2.1-T2V-1.3B
+  tokenizer_max_len: 128
+  load_text_encoder: false
+  proprio_dim: 14
+  redirect_common_files: true
+  mot_checkpoint_mixed_attn: false
+  action_dit_pretrained_path: null
+  skip_dit_load_from_pretrain: false
+  trajectory_control_scale: 1.0
+  train_action_dit_with_trajectory_control: false
+  action_video_attention_mode: all_video
+  action_lora_config:
+    enabled: true
+    rank: 16
+    alpha: 16
+    dropout: 0.0
+    target_modules:
+    - self_attn.q
+    - self_attn.k
+    - self_attn.v
+    - self_attn.o
+    - ffn.0
+    - ffn.2
+  video_lora_config:
+    enabled: false
+    rank: 8
+    alpha: 8
+    dropout: 0.0
+    target_modules:
+    - self_attn.q
+    - self_attn.k
+    - self_attn.v
+    - self_attn.o
+  video_dit_config:
+    has_image_input: false
+    patch_size:
+    - 1
+    - 2
+    - 2
+    in_dim: 48
+    hidden_dim: 3072
+    ffn_dim: 14336
+    freq_dim: 256
+    text_dim: 4096
+    out_dim: 48
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    eps: 1.0e-06
+    seperated_timestep: true
+    require_clip_embedding: false
+    require_vae_embedding: false
+    fuse_vae_embedding_in_latents: true
+    use_gradient_checkpointing: false
+    video_attention_mask_mode: first_frame_causal
+    action_conditioned: false
+    action_dim: 14
+    action_group_causal_mask_mode: group_diagonal
+  action_dit_config:
+    action_dim: 14
+    hidden_dim: 1024
+    ffn_dim: 4096
+    num_heads: 24
+    attn_head_dim: 128
+    num_layers: 30
+    text_dim: 4096
+    freq_dim: 256
+    eps: 1.0e-06
+    use_gradient_checkpointing: false
+  trajectory_control_config:
+    conditioning_mode: trajectory_only
+    video_attention_mask_mode: first_frame_causal
+    control_dim: 512
+    ffn_dim: 1536
+    num_heads: 4
+    attn_head_dim: 128
+    use_gradient_checkpointing: false
+  video_scheduler:
+    train_shift: 5.0
+    infer_shift: 5.0
+    num_train_timesteps: 1000
+  action_scheduler:
+    train_shift: 5.0
+    infer_shift: 5.0
+    num_train_timesteps: 1000
+  loss:
+    lambda_video: 1.0
+    lambda_action: 1.0
+  freeze_trajectory_controlnet_during_action_training: false
+  trajectory_checkpoint: null
+  require_trajectory_checkpoint: false
+joint_optimizer:
+  action_learning_rate: 5.0e-05
+  trajectory_controlnet_learning_rate: 5.0e-05
+scheduler_total_steps: 8000
+save_state_every: 500
+fixed_validation:
+  enabled: true
+  every_steps: 4906
+  samples_per_task: 8
+  selection_seed: 42
+  noise_seed: 42000
+save_training_state: true

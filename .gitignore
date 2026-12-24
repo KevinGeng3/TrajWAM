@@ -1,0 +1,14 @@
+.venv/
+*.egg-info/
+__pycache__/
+*.pyc
+.cache/
+/datasets/
+/checkpoints/
+/runs/
+wandb/
+*.log
+*.pt
+*.tar.gz
+*.safetensors
+.env

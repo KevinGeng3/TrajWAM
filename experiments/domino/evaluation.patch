@@ -1,0 +1,820 @@
+diff --git a/envs/click_alarmclock.py b/envs/click_alarmclock.py
+index 36d28b6..e6462e6 100644
+--- a/envs/click_alarmclock.py
++++ b/envs/click_alarmclock.py
+@@ -107,6 +107,20 @@ class click_alarmclock(Base_Task):
+         }
+         return self.info
+ 
++    def _get_press_pose(self, arm_tag: ArmTag, press_depth: float = 0.065):
++        grasp_pose = self.get_grasp_pose(
++            self.alarm,
++            pre_dis=0.1,
++            contact_point_id=0,
++            arm_tag=arm_tag,
++        )
++        if grasp_pose is None:
++            return None
++
++        press_pose = np.array(grasp_pose[:3] + [0.5, -0.5, 0.5, 0.5], dtype=np.float64)
++        press_pose[2] -= press_depth
++        return press_pose.tolist()
++
+     def _play_once_dynamic(self):
+         alarm_pos = self.alarm.get_pose().p
+         arm_tag = ArmTag("right" if alarm_pos[0] > 0 else "left")
+@@ -120,25 +134,14 @@ class click_alarmclock(Base_Task):
+         end_position = np.array(intercept_target_pose[:3])
+         end_position[2] = alarm_pos[2]
+ 
++        press_pose = self._get_press_pose(arm_tag)
++        if press_pose is None:
++            self.plan_success = False
++            return self.info
++
+         def robot_action_sequence_sync(need_plan_mode):
+-            grasp_pose = self.get_grasp_pose(self.alarm, pre_dis=0.1, contact_point_id=0, arm_tag=arm_tag)
+-
+-            if grasp_pose is None:
+-                return
+-
+-            self.move((
+-                ArmTag(arm_tag),
+-                [
+-                    Action(
+-                        arm_tag,
+-                        "move",
+-                        grasp_pose[:3] + [0.5, -0.5, 0.5, 0.5],
+-                    ),
+-                    Action(arm_tag, "close", target_gripper_pos=0.0),
+-                ],
+-            ))
+-
+-            self.move(self.move_by_displacement(arm_tag, z=-0.065))
++            self.move(self.close_gripper(arm_tag=arm_tag))
++            self.move(self.move_to_pose(arm_tag=arm_tag, target_pose=press_pose))
+             self.check_success()
+ 
+         table_bounds = (-0.40, 0.40, -0.30, 0.20)
+@@ -246,4 +249,4 @@ class click_alarmclock(Base_Task):
+                     abs(position[2] - alarm_pose[2]) < z_eps):
+                 self.stage_success_tag = True
+                 return True
+-        return False
+\ No newline at end of file
++        return False
+diff --git a/envs/dump_bin_bigbin.py b/envs/dump_bin_bigbin.py
+index 1338941..7ae54b3 100644
+--- a/envs/dump_bin_bigbin.py
++++ b/envs/dump_bin_bigbin.py
+@@ -86,6 +86,7 @@ class dump_bin_bigbin(Base_Task):
+                 self.sphere_lst[-1].find_component_by_type(sapien.physx.PhysxRigidDynamicComponent).mass = 0.0001
+ 
+         if self.use_dynamic:
++            self._garbage_physics_released = False
+             self.garbage_offsets = []
+             bin_inv = np.linalg.inv(self.deskbin.get_pose().to_transformation_matrix())
+             for sphere in self.sphere_lst:
+@@ -146,6 +147,31 @@ class dump_bin_bigbin(Base_Task):
+                     q = t3d.quaternions.mat2quat(world_mat[:3, :3])
+                     sphere.set_pose(sapien.Pose(p, q))
+ 
++    def release_garbage_physics(self) -> bool:
++        """Release garbage spheres from kinematic bin-following."""
++        if not self.use_dynamic:
++            return False
++        if getattr(self, "_garbage_physics_released", False):
++            return True
++
++        for sphere in self.sphere_lst:
++            sphere_component = sphere.find_component_by_type(
++                sapien.physx.PhysxRigidDynamicComponent
++            )
++            if sphere_component:
++                sphere_component.set_kinematic(False)
++                sphere_component.set_linear_velocity(np.zeros(3))
++                sphere_component.set_angular_velocity(np.zeros(3))
++
++        self._garbage_physics_released = True
++        return True
++
++    def stop_dynamic_object_motion(self) -> bool:
++        stopped = super().stop_dynamic_object_motion()
++        if stopped:
++            self.release_garbage_physics()
++        return stopped
++
+     def play_once(self):
+         if self.use_dynamic:
+             return self._play_once_dynamic()
+@@ -237,14 +263,7 @@ class dump_bin_bigbin(Base_Task):
+                 except Exception:
+                     pass
+         
+-        for sphere in self.sphere_lst:
+-            sphere_component = sphere.find_component_by_type(
+-                sapien.physx.PhysxRigidDynamicComponent
+-            )
+-            if sphere_component:
+-                sphere_component.set_kinematic(False)
+-                sphere_component.set_linear_velocity(np.zeros(3))
+-                sphere_component.set_angular_velocity(np.zeros(3))
++        self.release_garbage_physics()
+ 
+         if grasp_deskbin_arm_tag == "right":
+             self.move(self.move_by_displacement(grasp_deskbin_arm_tag, z=0.08, move_axis="arm"))
+diff --git a/envs/press_stapler.py b/envs/press_stapler.py
+index 6a09c1b..bdd0350 100644
+--- a/envs/press_stapler.py
++++ b/envs/press_stapler.py
+@@ -64,12 +64,6 @@ class press_stapler(Base_Task):
+         end_position = np.array(intercept_target_pose[:3])
+         end_position[2] = stapler_pos[2]
+ 
+-        ready_pose = self.get_grasp_pose(
+-            self.stapler,
+-            arm_tag=arm_tag,
+-            pre_dis=0.1,
+-            contact_point_id=2
+-        )
+         press_pose = self.get_grasp_pose(
+             self.stapler,
+             arm_tag=arm_tag,
+@@ -77,25 +71,13 @@ class press_stapler(Base_Task):
+             contact_point_id=2
+         )
+ 
+-        if ready_pose is None or press_pose is None:
++        if press_pose is None:
+             self.plan_success = False
+             return self.info
+ 
+         def robot_action_sequence_sync(need_plan_mode):
+-            self.move((
+-                arm_tag,
+-                [Action(arm_tag, "move", target_pose=ready_pose)]
+-            ))
+             self.move(self.close_gripper(arm_tag=arm_tag))
+-            self.move((
+-                arm_tag,
+-                [Action(
+-                    arm_tag,
+-                    "move",
+-                    target_pose=press_pose,
+-                    constraint_pose=[1, 1, 1, 0, 0, 0]
+-                )]
+-            ))
++            self.move(self.move_to_pose(arm_tag=arm_tag, target_pose=press_pose))
+         table_bounds = (-0.35, 0.35, -0.20, 0.20)
+         success, start_pos = self.execute_dynamic_workflow(
+             target_actor=self.stapler,
+diff --git a/envs/robot/robot.py b/envs/robot/robot.py
+index 2b91b98..07af784 100644
+--- a/envs/robot/robot.py
++++ b/envs/robot/robot.py
+@@ -124,15 +124,38 @@ class Robot:
+     def reset(self, scene, need_topp=False, **kwargs):
+         self._init_robot_(scene, need_topp, **kwargs)
+ 
+-        if self.communication_flag:
+-            if hasattr(self, "left_conn") and self.left_conn:
++        communication_flag = getattr(self, "communication_flag", False)
++        has_left_conn = hasattr(self, "left_conn") and self.left_conn
++        has_right_conn = hasattr(self, "right_conn") and self.right_conn
++        has_left_planner = hasattr(self, "left_planner")
++        has_right_planner = hasattr(self, "right_planner")
++
++        if communication_flag:
++            if has_left_conn:
+                 self.left_conn.send({"cmd": "reset"})
+                 _ = self.left_conn.recv()
+-            if hasattr(self, "right_conn") and self.right_conn:
++            if has_right_conn:
+                 self.right_conn.send({"cmd": "reset"})
+                 _ = self.right_conn.recv()
++            if not has_left_conn or not has_right_conn:
++                print(
++                    "[Robot.reset] Planner worker connection missing. Recreating planners.",
++                    flush=True,
++                )
++                self.set_planner(scene=scene)
+         else:
+-            if not isinstance(self.left_planner, CuroboPlanner) or not isinstance(self.right_planner, CuroboPlanner):
++            if not has_left_planner or not has_right_planner:
++                print(
++                    "[Robot.reset] Planner object missing. Recreating planners.",
++                    flush=True,
++                )
++                self.set_planner(scene=scene)
++            elif (not isinstance(self.left_planner, CuroboPlanner)
++                  or not isinstance(self.right_planner, CuroboPlanner)):
++                print(
++                    "[Robot.reset] Planner type mismatch. Recreating planners.",
++                    flush=True,
++                )
+                 self.set_planner(scene=scene)
+ 
+         self.init_joints()
+diff --git a/script/eval_metrics.py b/script/eval_metrics.py
+index b9afa4a..2107f42 100644
+--- a/script/eval_metrics.py
++++ b/script/eval_metrics.py
+@@ -53,6 +53,11 @@ class EpisodeMetrics:
+     # Failure reason
+     fail_reason: Optional[str] = None
+ 
++    # Dynamic target trajectory in simulator/world coordinates.
++    initial_target_position: Optional[List[float]] = None
++    out_of_bounds_target_position: Optional[List[float]] = None
++    dynamic_target_positions: List[List[float]] = field(default_factory=list)
++
+ 
+ class EvalMetricsTracker:
+     """
+@@ -546,7 +551,18 @@ class EvalMetricsTracker:
+             # avg_jerk=avg_jerk,
+             penalty_events=self.penalty_events.copy(),
+             total_penalty_factor=total_penalty,
+-            fail_reason=fail_reason
++            fail_reason=fail_reason,
++            initial_target_position=(
++                self.initial_target_position.tolist()
++                if self.initial_target_position is not None else None
++            ),
++            out_of_bounds_target_position=(
++                self.out_of_bounds_target_position.tolist()
++                if self.out_of_bounds_target_position is not None else None
++            ),
++            dynamic_target_positions=[
++                position.tolist() for position in self.dynamic_target_positions
++            ],
+         )
+ 
+ 
+@@ -680,6 +696,9 @@ class AggregatedMetrics:
+                 # "avg_jerk": episode.avg_jerk,
+                 "total_penalty_factor": episode.total_penalty_factor,
+                 "fail_reason": episode.fail_reason,
++                "initial_target_position": episode.initial_target_position,
++                "out_of_bounds_target_position": episode.out_of_bounds_target_position,
++                "dynamic_target_positions": episode.dynamic_target_positions,
+                 "penalty_events": [
+                     {
+                         "event_type": p.event_type,
+diff --git a/script/eval_policy.py b/script/eval_policy.py
+index 42db1ec..d5c46ea 100644
+--- a/script/eval_policy.py
++++ b/script/eval_policy.py
+@@ -1,6 +1,9 @@
+ import sys
+ import os
+ import subprocess
++import time
++import signal
++from contextlib import contextmanager
+ 
+ sys.path.append("./")
+ sys.path.append(f"./policy")
+@@ -21,12 +24,134 @@ import argparse
+ import pdb
+ 
+ from generate_episode_instructions import *
+-from eval_metrics import EvalMetricsTracker, AggregatedMetrics, EpisodeMetrics
++from eval_metrics import (
++    EvalMetricsTracker,
++    AggregatedMetrics,
++    EpisodeMetrics,
++    PenaltyEvent,
++)
+ 
+ current_file_path = os.path.abspath(__file__)
+ parent_directory = os.path.dirname(current_file_path)
+ 
+ 
++def debug_log(message):
++    timestamp = datetime.now().strftime("%H:%M:%S")
++    print(f"[{timestamp}] {message}", flush=True)
++
++
++def parse_bool(value):
++    if isinstance(value, bool):
++        return value
++    if isinstance(value, (int, float)):
++        return bool(value)
++    return str(value).strip().lower() in {"1", "true", "yes", "on"}
++
++
++def parse_seed_set(value):
++    if value is None or value == "":
++        return set()
++    if isinstance(value, (list, tuple, set)):
++        tokens = value
++    else:
++        tokens = str(value).replace(",", " ").split()
++    seeds = {int(token) for token in tokens}
++    if any(seed < 0 for seed in seeds):
++        raise ValueError(f"evaluation skip seeds must be non-negative: {sorted(seeds)}")
++    return seeds
++
++
++def episode_metrics_from_dict(row):
++    penalties = [
++        PenaltyEvent(
++            event_type=item["event_type"],
++            timestep=int(item["timestep"]),
++            penalty_factor=float(item["penalty_factor"]),
++            details=item.get("details", ""),
++        )
++        for item in row.get("penalty_events", [])
++    ]
++    return EpisodeMetrics(
++        success=bool(row.get("success", False)),
++        steps_taken=int(row.get("steps_taken", 0)),
++        max_steps=int(row.get("max_steps", 0)),
++        seed=row.get("seed"),
++        route_completion=float(row.get("route_completion", 0.0)),
++        manipulation_score=float(row.get("manipulation_score", 0.0)),
++        penalty_events=penalties,
++        total_penalty_factor=float(row.get("total_penalty_factor", 1.0)),
++        fail_reason=row.get("fail_reason"),
++        initial_target_position=row.get("initial_target_position"),
++        out_of_bounds_target_position=row.get("out_of_bounds_target_position"),
++        dynamic_target_positions=row.get("dynamic_target_positions", []),
++    )
++
++
++def atomic_write_text(path, text):
++    path = Path(path)
++    temporary = path.with_name(path.name + ".tmp")
++    temporary.write_text(text, encoding="utf-8")
++    temporary.replace(path)
++
++
++def persist_evaluation_progress(save_dir, aggregated_metrics):
++    save_dir = Path(save_dir)
++    summary = aggregated_metrics.get_summary()
++    for key, value in summary.items():
++        if isinstance(value, float) and np.isnan(value):
++            summary[key] = None
++        elif isinstance(value, np.generic):
++            summary[key] = value.item()
++    atomic_write_text(
++        save_dir / "_metrics.json",
++        json.dumps(summary, indent=2) + "\n",
++    )
++    atomic_write_text(
++        save_dir / "_episodes_detail.json",
++        json.dumps(aggregated_metrics.get_all_episodes(), indent=2) + "\n",
++    )
++    atomic_write_text(
++        save_dir / "_metrics_report.txt",
++        aggregated_metrics.to_detailed_report() + "\n",
++    )
++
++
++def touch_evaluation_heartbeat(save_dir):
++    if save_dir is not None:
++        (Path(save_dir) / "_eval_heartbeat").touch()
++
++
++class PolicyStepTimeoutError(TimeoutError):
++    pass
++
++
++@contextmanager
++def policy_step_timeout(seconds):
++    """Bound a policy step so pathological simulator paths cannot hang a worker."""
++    seconds = float(seconds)
++    if seconds <= 0:
++        yield
++        return
++
++    previous_handler = signal.getsignal(signal.SIGALRM)
++    previous_timer = signal.getitimer(signal.ITIMER_REAL)
++
++    def _raise_timeout(_signum, _frame):
++        raise PolicyStepTimeoutError(
++            f"policy step exceeded {seconds:.1f} seconds"
++        )
++
++    signal.signal(signal.SIGALRM, _raise_timeout)
++    signal.setitimer(signal.ITIMER_REAL, seconds)
++    try:
++        yield
++    finally:
++        signal.setitimer(signal.ITIMER_REAL, 0)
++        signal.signal(signal.SIGALRM, previous_handler)
++        if previous_timer != (0.0, 0.0):
++            signal.setitimer(signal.ITIMER_REAL, *previous_timer)
++
++
+ def class_decorator(task_name):
+     envs_module = importlib.import_module(f"envs.{task_name}")
+     try:
+@@ -56,6 +181,22 @@ def get_camera_config(camera_type):
+     return args[camera_type]
+ 
+ 
++def get_eval_video_size(args):
++    eval_video_camera = args.get("eval_video_camera", "head_camera")
++    if eval_video_camera in {"third_view", "observer", "observer_camera"}:
++        return "320x240"
++    if eval_video_camera == "head_camera":
++        camera_config = get_camera_config(args["camera"]["head_camera_type"])
++    elif eval_video_camera in {"left_camera", "right_camera"}:
++        camera_config = get_camera_config(args["camera"]["wrist_camera_type"])
++    else:
++        raise ValueError(
++            "eval_video_camera must be one of head_camera, left_camera, "
++            f"right_camera, third_view; got {eval_video_camera!r}"
++        )
++    return str(camera_config["w"]) + "x" + str(camera_config["h"])
++
++
+ def get_embodiment_config(robot_file):
+     robot_config_file = os.path.join(robot_file, "config.yml")
+     with open(robot_config_file, "r", encoding="utf-8") as f:
+@@ -71,6 +212,16 @@ def main(usr_args):
+     # checkpoint_num = usr_args['checkpoint_num']
+     policy_name = usr_args["policy_name"]
+     instruction_type = usr_args["instruction_type"]
++    skip_get_obs_within_replan = parse_bool(
++        usr_args.get("skip_get_obs_within_replan", False)
++    )
++    eval_episodes = usr_args.get("eval_episodes", 100)
++    if eval_episodes is None:
++        eval_episodes = 100
++    eval_episodes = int(eval_episodes)
++    if eval_episodes <= 0:
++        raise ValueError(f"eval_episodes must be a positive integer, got {eval_episodes}")
++    eval_output_dir = usr_args.get("eval_output_dir")
+     save_dir = None
+     video_save_dir = None
+     video_size = None
+@@ -83,6 +234,15 @@ def main(usr_args):
+     args['task_name'] = task_name
+     args["task_config"] = task_config
+     args["ckpt_setting"] = ckpt_setting
++    for runtime_task_key in ("eval_policy_fps",):
++        runtime_task_value = usr_args.get(runtime_task_key)
++        if runtime_task_value not in {None, "", "none", "None", "null"}:
++            args[runtime_task_key] = runtime_task_value
++    # Command-line overrides arrive as strings; normalize this flag before
++    # deciding whether to create per-episode render videos.
++    args["eval_video_log"] = parse_bool(
++        usr_args.get("eval_video_log", args.get("eval_video_log", True))
++    )
+ 
+     embodiment_type = args.get("embodiment")
+     embodiment_config_path = os.path.join(CONFIGS_PATH, "_embodiment_config.yml")
+@@ -123,13 +283,27 @@ def main(usr_args):
+     else:
+         embodiment_name = str(embodiment_type[0]) + "+" + str(embodiment_type[1])
+ 
+-    save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{current_time}")
++    if eval_output_dir:
++        save_dir = Path(eval_output_dir).expanduser()
++    else:
++        save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{current_time}")
+     save_dir.mkdir(parents=True, exist_ok=True)
++    usr_args["eval_output_dir"] = str(save_dir)
++    resume_eval = parse_bool(os.environ.get("MOTIONWAM_EVAL_RESUME", False))
++    resume_rows = []
++    resume_path = save_dir / "_episodes_detail.json"
++    if resume_eval and resume_path.is_file():
++        resume_rows = json.loads(resume_path.read_text(encoding="utf-8"))
++        if not isinstance(resume_rows, list):
++            raise ValueError(f"invalid evaluation resume file: {resume_path}")
++        if len(resume_rows) > eval_episodes:
++            raise ValueError(
++                f"resume file has {len(resume_rows)} episodes, expected at most {eval_episodes}"
++            )
+ 
+     if args["eval_video_log"]:
+-        video_save_dir = save_dir
+-        camera_config = get_camera_config(args["camera"]["head_camera_type"])
+-        video_size = str(camera_config["w"]) + "x" + str(camera_config["h"])
++        video_save_dir = save_dir / "render_results"
++        video_size = get_eval_video_size(args)
+         video_save_dir.mkdir(parents=True, exist_ok=True)
+         args["eval_video_save_dir"] = video_save_dir
+ 
+@@ -154,6 +328,15 @@ def main(usr_args):
+     print("\033[94mWrist Camera Config:\033[0m " + str(args["camera"]["wrist_camera_type"]) + f", " +
+           str(args["camera"]["collect_wrist_camera"]))
+     print("\033[94mEmbodiment Config:\033[0m " + embodiment_name)
++    print("\033[94mEval Episodes:\033[0m " + str(eval_episodes))
++    print(
++        "\033[94mSkip Get Obs Within Replan:\033[0m "
++        + str(skip_get_obs_within_replan)
++    )
++    print("\033[94mEval Output Dir:\033[0m " + str(save_dir))
++    if video_save_dir is not None:
++        print("\033[94mEval Video Dir:\033[0m " + str(video_save_dir))
++        print("\033[94mEval Video Camera:\033[0m " + str(args.get("eval_video_camera", "head_camera")))
+     print("\n==================================")
+ 
+     TASK_ENV = class_decorator(args["task_name"])
+@@ -163,12 +346,27 @@ def main(usr_args):
+ 
+     seed = usr_args["seed"]
+ 
+-    st_seed = 100000 * (1 + seed)
++    default_st_seed = 100000 * (1 + seed)
++    st_seed = int(usr_args.get("eval_start_seed") or default_st_seed)
++    if resume_rows:
++        completed_seeds = [row.get("seed") for row in resume_rows if row.get("seed") is not None]
++        if completed_seeds:
++            st_seed = max(int(value) for value in completed_seeds) + 1
++    skip_seeds = parse_seed_set(
++        usr_args.get("eval_skip_seeds", os.environ.get("EVAL_SKIP_SEEDS", ""))
++    )
++    debug_log(
++        f"Evaluation seed range starts at {st_seed}; "
++        f"configured skip seeds={sorted(skip_seeds)}"
++    )
+     suc_nums = []
+-    test_num = 100
++    test_num = eval_episodes
+     topk = 1
+ 
++    debug_log(f"Initializing policy client: {policy_name}")
++    model_init_start = time.time()
+     model = get_model(usr_args)
++    debug_log(f"Policy client ready in {time.time() - model_init_start:.2f}s")
+     st_seed, suc_num, aggregated_metrics = eval_policy(
+         task_name,
+         TASK_ENV,
+@@ -177,7 +375,11 @@ def main(usr_args):
+         st_seed,
+         test_num=test_num,
+         video_size=video_size,
+-        instruction_type=instruction_type
++        instruction_type=instruction_type,
++        skip_get_obs_within_replan=skip_get_obs_within_replan,
++        skip_seeds=skip_seeds,
++        initial_episode_rows=resume_rows,
++        progress_dir=save_dir,
+     )
+     suc_nums.append(suc_num)
+ 
+@@ -224,63 +426,128 @@ def eval_policy(task_name,
+                 st_seed,
+                 test_num=100,
+                 video_size=None,
+-                instruction_type=None):
++                instruction_type=None,
++                skip_get_obs_within_replan=False,
++                skip_seeds=None,
++                initial_episode_rows=None,
++                progress_dir=None):
+     print(f"\033[34mTask Name: {args['task_name']}\033[0m")
+     print(f"\033[34mPolicy Name: {args['policy_name']}\033[0m")
+ 
++    policy_step_timeout_seconds = float(
++        args.get(
++            "policy_step_timeout_seconds",
++            os.environ.get("MOTIONWAM_POLICY_STEP_TIMEOUT_SECONDS", "120"),
++        )
++    )
++    if policy_step_timeout_seconds < 0:
++        raise ValueError(
++            "policy_step_timeout_seconds must be non-negative, got "
++            f"{policy_step_timeout_seconds}"
++        )
++    debug_log(
++        "policy step timeout: "
++        f"{policy_step_timeout_seconds:.1f}s (0 disables the watchdog)"
++    )
++
+     expert_check = True
+-    TASK_ENV.suc = 0
+-    TASK_ENV.test_num = 0
++    initial_episode_rows = list(initial_episode_rows or ())
++    TASK_ENV.suc = sum(bool(row.get("success", False)) for row in initial_episode_rows)
++    TASK_ENV.test_num = len(initial_episode_rows)
+ 
+-    now_id = 0
+-    succ_seed = 0
+-    suc_test_seed_list = []
++    now_id = len(initial_episode_rows)
++    succ_seed = len(initial_episode_rows)
++    suc_test_seed_list = [row.get("seed") for row in initial_episode_rows]
+ 
+     policy_name = args["policy_name"]
+     eval_func = eval_function_decorator(policy_name, "eval")
+     reset_func = eval_function_decorator(policy_name, "reset_model")
++    try:
++        needs_observation_func = eval_function_decorator(
++            policy_name, "needs_observation"
++        )
++    except AttributeError:
++        needs_observation_func = None
++    try:
++        finalize_episode_func = eval_function_decorator(policy_name, "finalize_episode")
++    except AttributeError:
++        finalize_episode_func = None
+ 
+     now_seed = st_seed
+     task_total_reward = 0
+-    clear_cache_freq = args["clear_cache_freq"]
++    clear_cache_freq = int(
++        os.environ.get("MOTIONWAM_CLEAR_CACHE_FREQ", args["clear_cache_freq"])
++    )
++    if clear_cache_freq < 1:
++        raise ValueError(f"clear_cache_freq must be positive, got {clear_cache_freq}")
++    skip_seeds = set(skip_seeds or ())
++    debug_log(f"SAPIEN cache clear frequency: every {clear_cache_freq} episode(s)")
+ 
+     args["eval_mode"] = True
+     
+     # Initialize aggregated metrics collector
+     aggregated_metrics = AggregatedMetrics()
++    for row in initial_episode_rows:
++        aggregated_metrics.add_episode(episode_metrics_from_dict(row))
++    if initial_episode_rows:
++        debug_log(
++            f"Resumed {len(initial_episode_rows)}/{test_num} completed episodes; "
++            f"successes={TASK_ENV.suc}"
++        )
+ 
+     while succ_seed < test_num:
++        while now_seed in skip_seeds:
++            debug_log(f"[seed {now_seed}] configured skip before environment setup")
++            now_seed += 1
++        if progress_dir is not None:
++            atomic_write_text(Path(progress_dir) / "_active_seed.txt", f"{now_seed}\n")
++        touch_evaluation_heartbeat(progress_dir)
++
+         render_freq = args["render_freq"]
+         args["render_freq"] = 0
++        expert_success = False
+ 
+         if expert_check:
+             try:
++                debug_log(f"[seed {now_seed}] expert_check: setup_demo start")
++                setup_start = time.time()
+                 TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
++                debug_log(f"[seed {now_seed}] expert_check: setup_demo done in {time.time() - setup_start:.2f}s")
++
++                debug_log(f"[seed {now_seed}] expert_check: play_once start")
++                play_once_start = time.time()
+                 episode_info = TASK_ENV.play_once()
++                expert_success = TASK_ENV.plan_success and TASK_ENV.check_success()
++                debug_log(
++                    f"[seed {now_seed}] expert_check: play_once done in {time.time() - play_once_start:.2f}s | "
++                    f"plan_success={TASK_ENV.plan_success} | check_success={expert_success}"
++                )
+                 TASK_ENV.close_env()
+             except UnStableError as e:
+-                # print(" -------------")
+-                # print("Error: ", e)
+-                # print(" -------------")
++                debug_log(f"[seed {now_seed}] expert_check: unstable scene, skip seed | {e}")
+                 TASK_ENV.close_env()
+                 now_seed += 1
+                 args["render_freq"] = render_freq
+                 continue
+             except Exception as e:
+-                # stack_trace = traceback.format_exc()
+-                # print(" -------------")
+-                # print("Error: ", e)
+-                # print(" -------------")
++                debug_log(
++                    f"[seed {now_seed}] expert_check: exception, skip seed\n"
++                    f"{traceback.format_exc()}"
++                )
+                 TASK_ENV.close_env()
+                 now_seed += 1
+                 args["render_freq"] = render_freq
+-                # print("error occurs !")
+                 continue
+ 
+-        if (not expert_check) or (TASK_ENV.plan_success and TASK_ENV.check_success()):
++        if (not expert_check) or expert_success:
++            debug_log(f"[seed {now_seed}] expert_check passed")
+             succ_seed += 1
+             suc_test_seed_list.append(now_seed)
+         else:
++            debug_log(
++                f"[seed {now_seed}] expert_check failed without exception | "
++                f"plan_success={TASK_ENV.plan_success} | check_success={expert_success}"
++            )
+             now_seed += 1
+             args["render_freq"] = render_freq
+             continue
+@@ -290,7 +557,10 @@ def eval_policy(task_name,
+ 
+         args["render_freq"] = render_freq
+ 
++        debug_log(f"[seed {now_seed}] policy_eval: setup_demo start")
++        policy_setup_start = time.time()
+         TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
++        debug_log(f"[seed {now_seed}] policy_eval: setup_demo done in {time.time() - policy_setup_start:.2f}s")
+         
+         # Restore dynamic motion info
+         if saved_dynamic_motion_info is not None:
+@@ -303,7 +573,13 @@ def eval_policy(task_name,
+ 
+         # Initialize dynamic object motion for policy evaluation
+         if args.get("use_dynamic", False):
++            debug_log(f"[seed {now_seed}] policy_eval: init_dynamic_motion_for_eval start")
++            dynamic_init_start = time.time()
+             dynamic_init_success = TASK_ENV.init_dynamic_motion_for_eval()
++            debug_log(
++                f"[seed {now_seed}] policy_eval: init_dynamic_motion_for_eval done in "
++                f"{time.time() - dynamic_init_start:.2f}s | success={dynamic_init_success}"
++            )
+             if not dynamic_init_success:
+                 print(f"Error: Failed to initialize dynamic motion for seed {now_seed}, skipping...")
+                 TASK_ENV.close_env()
+@@ -359,6 +635,8 @@ def eval_policy(task_name,
+                     "libx264",
+                     "-crf",
+                     "23",
++                    "-movflags",
++                    "+faststart",
+                     f"{TASK_ENV.eval_video_path}/episode{TASK_ENV.test_num}.mp4",
+                 ],
+                 stdin=subprocess.PIPE,
+@@ -368,9 +646,39 @@ def eval_policy(task_name,
+         succ = False
+         fail_reason = None
+         reset_func(model)
++        debug_log(f"[seed {now_seed}] policy_eval: rollout start | step_lim={TASK_ENV.step_lim}")
++        first_policy_step = True
+         while TASK_ENV.take_action_cnt < TASK_ENV.step_lim:
+-            observation = TASK_ENV.get_obs()
+-            eval_func(TASK_ENV, model, observation)
++            touch_evaluation_heartbeat(progress_dir)
++            need_obs = (
++                not skip_get_obs_within_replan
++                or needs_observation_func is None
++                or bool(needs_observation_func(TASK_ENV, model))
++            )
++            try:
++                with policy_step_timeout(policy_step_timeout_seconds):
++                    observation = None
++                    if need_obs:
++                        if first_policy_step:
++                            debug_log(f"[seed {now_seed}] policy_eval: first get_obs start")
++                        observation = TASK_ENV.get_obs()
++                        if first_policy_step:
++                            debug_log(f"[seed {now_seed}] policy_eval: first get_obs done")
++                    eval_func(TASK_ENV, model, observation)
++                    touch_evaluation_heartbeat(progress_dir)
++            except PolicyStepTimeoutError as exc:
++                TASK_ENV.eval_fail = True
++                fail_reason = "policy_step_timeout"
++                debug_log(
++                    f"[seed {now_seed}] policy_eval: policy step timeout | {exc}"
++                )
++                break
++            if first_policy_step:
++                debug_log(
++                    f"[seed {now_seed}] policy_eval: first eval_func returned | "
++                    f"take_action_cnt={TASK_ENV.take_action_cnt}"
++                )
++                first_policy_step = False
+ 
+             if check_z_threshold is not None and not has_lifted:
+                 curr_z = target_actor_check.get_pose().p[2]
+@@ -408,6 +716,8 @@ def eval_policy(task_name,
+         # task_total_reward += TASK_ENV.episode_score
+         if TASK_ENV.eval_video_path is not None:
+             TASK_ENV._del_eval_video_ffmpeg()
++        if finalize_episode_func is not None:
++            finalize_episode_func(model)
+ 
+         if succ:
+             TASK_ENV.suc += 1
+@@ -420,6 +730,8 @@ def eval_policy(task_name,
+         # Collect episode metrics
+         episode_metrics = metrics_tracker.get_episode_metrics(succ, fail_reason, seed=now_seed)
+         aggregated_metrics.add_episode(episode_metrics)
++        if progress_dir is not None:
++            persist_evaluation_progress(progress_dir, aggregated_metrics)
+         TASK_ENV._metrics_tracker = None
+         
+         # Print episode metrics summary
+@@ -461,6 +773,8 @@ def eval_policy(task_name,
+ def parse_args_and_config():
+     parser = argparse.ArgumentParser()
+     parser.add_argument("--config", type=str, required=True)
++    parser.add_argument("--eval_episodes", type=int, default=None)
++    parser.add_argument("--eval_output_dir", type=str, default=None)
+     parser.add_argument("--overrides", nargs=argparse.REMAINDER)
+     args = parser.parse_args()
+ 
+@@ -484,6 +798,11 @@ def parse_args_and_config():
+         overrides = parse_override_pairs(args.overrides)
+         config.update(overrides)
+ 
++    if args.eval_episodes is not None:
++        config["eval_episodes"] = args.eval_episodes
++    if args.eval_output_dir is not None:
++        config["eval_output_dir"] = args.eval_output_dir
++
+     return config
+ 
+ 
